@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { localDate } from "./localDate";
 
 export function useToday() {
   // Wait for the browser before choosing a date, since the server may use another time zone
@@ -12,13 +13,10 @@ export function useToday() {
 
     function updateToday() {
       const now = new Date();
-      const year = now.getFullYear();
-      const month = String(now.getMonth() + 1).padStart(2, "0");
-      const day = String(now.getDate()).padStart(2, "0");
-      setToday(`${year}-${month}-${day}`);
+      setToday(localDate(now));
 
       // Use local midnight instead of adding 24 hours, since daylight saving can change the day's length
-      const midnight = new Date(year, now.getMonth(), now.getDate() + 1);
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
       clearTimeout(timer);
       timer = setTimeout(updateToday, midnight.getTime() - now.getTime());
     }

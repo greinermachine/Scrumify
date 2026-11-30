@@ -212,6 +212,13 @@ button:disabled {
   color: var(--blue);
 }
 
+.score p { margin: 0; }
+
+.score .score-detail {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
 /* Board with a column for each status */
 .board {
   display: grid;
@@ -683,3 +690,32 @@ button:focus-visible {
   color: var(--blue);
   font-weight: bold;
 }
+
+/* Shown after a freeze ends, until the user dismisses it */
+.freeze-ended {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  background: white;
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--blue);
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.freeze-ended p { margin: 0; }
+
+.freeze-dismiss {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: white;
+  color: var(--gray);
+  cursor: pointer;
+}
+
+.freeze-dismiss:hover { background: var(--bg); }

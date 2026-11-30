@@ -28,6 +28,9 @@ export default function ReminderPopup({
         new Date(item.reminder.remind_at).getTime() <= openedAt
     );
 
+  // Nothing is due, so don't cover the page with an empty popup
+  if (reminderChores.length === 0) return null;
+
   return (
     <div className="reminder-popup-overlay">
       <div

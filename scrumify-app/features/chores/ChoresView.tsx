@@ -39,7 +39,7 @@ export default function ChoresView() {
 
 function SignedInChores({ token, onSignOut }: { token: string; onSignOut: () => void }) {
   // The useChores hook handles the data and requests, this component handles the visible part
-  const { chores, pointsBalance, loading, error, refreshChores, addChore, saveChore, deleteChore, completeChore, completingId, saving, saveError, clearSaveError } = useChores(token, onSignOut);
+  const { chores, pointsBalance, penalty, missedChoreIds, loading, error, refreshChores, addChore, saveChore, deleteChore, completeChore, completingId, saving, saveError, clearSaveError } = useChores(token, onSignOut);
 
   function refreshRewards() {
     setRefreshVersion((version) => version + 1);
@@ -121,7 +121,15 @@ function SignedInChores({ token, onSignOut }: { token: string; onSignOut: () => 
         {error && <p className="note" role="alert">{error}</p>}
         {saveError && <p className="note" role="alert">{saveError}</p>}
         {!error && pointsBalance !== null && (
-          <p className="score" role="status">Points balance: {pointsBalance}</p>
+          <div className="score" role="status">
+            <p>Points balance: {pointsBalance}</p>
+            {penalty > 0 && (
+              <p className="score-detail late">
+                -{penalty} for {missedChoreIds.length} missed {missedChoreIds.length === 1 ? "chore" : "chores"}
+              </p>
+            )}
+            {frozen && <p className="score-detail paused-label">Missed chores don&apos;t cost points during the freeze</p>}
+          </div>
         )}
 
         {!loading && !error && chores.length === 0 && <p>No chores saved yet. Add one to get started.</p>}
@@ -175,7 +183,8 @@ function SignedInChores({ token, onSignOut }: { token: string; onSignOut: () => 
                           </li>
                         ) : (
                           <ChoreCard key={chore.id} chore={chore} saving={saving}
-                            today={today} frozen={frozen} completingId={completingId} onComplete={completeChore}
+                            today={today} frozen={frozen}
+                            penalized={missedChoreIds.includes(chore.id)} completingId={completingId} onComplete={completeChore}
                             onEdit={() => { setAdding(false); setEditingId(chore.id); clearSaveError(); }}
                             onDelete={() => {
                               if (window.confirm(`Delete "${chore.description}"?`)) void deleteChore(chore.id);

@@ -1,4 +1,5 @@
 import datetime
+from unittest import mock
 from uuid import uuid4
 
 from django.contrib.auth.models import User
@@ -81,6 +82,11 @@ class ChoreApiTests(APITestCase):
         )
         # Sign in as Alice for every test unless the test says otherwise
         self.client.force_authenticate(user=self.alice)
+        # These tests check awarded points, so pin "today" before every due date they use,
+        # otherwise the chores would count as missed and cost points
+        patcher = mock.patch("backend.api.rewards.timezone.localdate", return_value=datetime.date(2026, 10, 20))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_list_chores(self):
         response = self.client.get("/api/chores/")
@@ -131,7 +137,10 @@ class ChoreApiTests(APITestCase):
                 self.assertEqual(self.client.get(list_url).json()["points_balance"], 2)
 
         self.assertEqual(self.client.delete(url).status_code, 204)
-        self.assertEqual(self.client.get(list_url).json(), {"chores": [], "points_balance": 2})
+        self.assertEqual(
+            self.client.get(list_url).json(),
+            {"chores": [], "points_balance": 2, "penalty": 0, "missed_chore_ids": []},
+        )
 
     def test_edit_chore(self):
         new_values = {
@@ -369,7 +378,7 @@ class FreezeApiTests(APITestCase):
     def test_no_freeze_by_default(self):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"freeze": None})
+        self.assertEqual(response.json(), {"freeze": None, "freezes": []})
 
     def test_start_freeze(self):
         self.make_chore("Vacuum", datetime.date(2026, 11, 20))
@@ -377,7 +386,10 @@ class FreezeApiTests(APITestCase):
         self.assertEqual(response.status_code, 201)
         expected = {"start_date": "2026-11-16", "end_date": "2026-11-22", "days": 7, "shifted_count": 1}
         self.assertEqual(response.json(), expected)
-        self.assertEqual(self.client.get(self.url).json(), {"freeze": expected})
+        self.assertEqual(
+            self.client.get(self.url).json(),
+            {"freeze": expected, "freezes": [{"start_date": "2026-11-16", "end_date": "2026-11-22"}]},
+        )
 
     def test_start_pushes_unfinished_due_dates_back(self):
         during = self.make_chore("Vacuum", datetime.date(2026, 11, 20))
@@ -427,13 +439,21 @@ class FreezeApiTests(APITestCase):
         self.assertEqual(Freeze.objects.get(owner=self.alice).end_date, datetime.date(2026, 11, 22))
         self.assertEqual(self.due(chore), datetime.date(2026, 11, 27))
 
-    def test_expired_freeze_is_replaced_and_keeps_its_shift(self):
+    def test_expired_freeze_is_kept_as_history_and_keeps_its_shift(self):
         chore = self.make_chore("Vacuum", datetime.date(2026, 11, 3))
         self.start(start="2026-11-01", end="2026-11-02")
         self.assertEqual(self.due(chore), datetime.date(2026, 11, 5))
         response = self.start(start="2026-11-16", end="2026-11-17")
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(Freeze.objects.filter(owner=self.alice).count(), 1)
+        body = self.client.get(self.url).json()
+        self.assertEqual(body["freeze"]["start_date"], "2026-11-16")
+        self.assertEqual(
+            body["freezes"],
+            [
+                {"start_date": "2026-11-01", "end_date": "2026-11-02"},
+                {"start_date": "2026-11-16", "end_date": "2026-11-17"},
+            ],
+        )
         # Already late by the second freeze, so only the first freeze moved it
         self.assertEqual(self.due(chore), datetime.date(2026, 11, 5))
 
@@ -443,20 +463,30 @@ class FreezeApiTests(APITestCase):
         # Ending on Nov 19 means Nov 16, 17, and 18 were used
         response = self.client.post(self.end_url, {"today": "2026-11-19"}, format="json")
         self.assertEqual(response.status_code, 204)
-        self.assertFalse(Freeze.objects.filter(owner=self.alice).exists())
         self.assertEqual(self.due(chore), datetime.date(2026, 11, 23))
+        # The used days stay on record, so the freeze now ends Nov 18
+        self.assertEqual(Freeze.objects.get(owner=self.alice).end_date, datetime.date(2026, 11, 18))
 
     def test_end_on_start_day_undoes_the_freeze(self):
         chore = self.make_chore("Vacuum", datetime.date(2026, 11, 20))
         self.start()
         self.client.post(self.end_url, {"today": "2026-11-16"}, format="json")
         self.assertEqual(self.due(chore), datetime.date(2026, 11, 20))
+        self.assertFalse(Freeze.objects.filter(owner=self.alice).exists())
 
     def test_end_after_freeze_finished_keeps_full_shift(self):
         chore = self.make_chore("Vacuum", datetime.date(2026, 11, 20))
         self.start()
         self.client.post(self.end_url, {"today": "2026-11-30"}, format="json")
         self.assertEqual(self.due(chore), datetime.date(2026, 11, 27))
+        self.assertEqual(Freeze.objects.get(owner=self.alice).end_date, datetime.date(2026, 11, 22))
+
+    def test_can_start_again_after_ending_early(self):
+        self.start()
+        self.client.post(self.end_url, {"today": "2026-11-18"}, format="json")
+        response = self.start(start="2026-11-18", end="2026-11-20")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Freeze.objects.filter(owner=self.alice).count(), 2)
 
     def test_end_early_skips_chores_added_or_rescheduled_during_freeze(self):
         moved = self.make_chore("Vacuum", datetime.date(2026, 11, 20))
@@ -483,7 +513,7 @@ class FreezeApiTests(APITestCase):
             owner=self.bob, start_date=datetime.date(2026, 11, 16), end_date=datetime.date(2026, 11, 22)
         )
         # Alice can't see Bob's freeze
-        self.assertEqual(self.client.get(self.url).json(), {"freeze": None})
+        self.assertEqual(self.client.get(self.url).json(), {"freeze": None, "freezes": []})
         # Alice ending her freeze doesn't end Bob's
         self.client.post(self.end_url, {"today": "2026-11-16"}, format="json")
         self.assertTrue(Freeze.objects.filter(owner=self.bob).exists())
@@ -629,3 +659,134 @@ class SignUpTests(APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION="Token not-a-real-token")
         response = self.sign_up()
         self.assertEqual(response.status_code, 201)
+
+
+class PenaltyTests(APITestCase):
+    # "Today" for these tests is Nov 20, 2026
+    TODAY = datetime.date(2026, 11, 20)
+
+    def setUp(self):
+        self.alice = User.objects.create_user(username="alice", password="alice-password")
+        self.bob = User.objects.create_user(username="bob", password="bob-password")
+        self.client.force_authenticate(user=self.alice)
+        patcher = mock.patch("backend.api.rewards.timezone.localdate", return_value=self.TODAY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def chore(self, due, points, status="todo", owner=None):
+        return Chore.objects.create(
+            description="Chore", due_date=due, points=points, status=status, owner=owner or self.alice
+        )
+
+    def award(self, points):
+        ChorePointAward.objects.create(owner=self.alice, points=points)
+
+    def freeze(self, start, end, owner=None):
+        return Freeze.objects.create(owner=owner or self.alice, start_date=start, end_date=end)
+
+    def chore_list(self, **headers):
+        return self.client.get(reverse("chore-list"), **headers).json()
+
+    def test_missed_chore_costs_its_points(self):
+        self.award(10)
+        missed = self.chore(datetime.date(2026, 11, 15), 3)
+        body = self.chore_list()
+        self.assertEqual(body["points_balance"], 7)
+        self.assertEqual(body["penalty"], 3)
+        self.assertEqual(body["missed_chore_ids"], [missed.id])
+
+    def test_done_due_today_and_future_chores_are_not_missed(self):
+        self.chore(datetime.date(2026, 11, 15), 3, status="done")
+        self.chore(self.TODAY, 4)
+        self.chore(datetime.date(2026, 11, 25), 5, status="in_progress")
+        body = self.chore_list()
+        self.assertEqual(body["penalty"], 0)
+        self.assertEqual(body["missed_chore_ids"], [])
+
+    def test_balance_can_go_below_zero(self):
+        self.chore(datetime.date(2026, 11, 15), 3)
+        self.assertEqual(self.chore_list()["points_balance"], -3)
+
+    def test_no_penalties_while_frozen(self):
+        self.award(10)
+        # One chore was late before the freeze, one was due during it
+        self.chore(datetime.date(2026, 11, 10), 3)
+        self.chore(datetime.date(2026, 11, 19), 4)
+        self.freeze(datetime.date(2026, 11, 18), datetime.date(2026, 11, 24))
+        body = self.chore_list()
+        self.assertEqual(body["points_balance"], 10)
+        self.assertEqual(body["penalty"], 0)
+        self.assertEqual(body["missed_chore_ids"], [])
+
+    def test_chores_due_during_a_past_freeze_stay_free(self):
+        self.chore(datetime.date(2026, 11, 12), 3)
+        self.freeze(datetime.date(2026, 11, 10), datetime.date(2026, 11, 14))
+        self.assertEqual(self.chore_list()["penalty"], 0)
+
+    def test_freeze_covers_its_first_and_last_day_only(self):
+        self.freeze(datetime.date(2026, 11, 10), datetime.date(2026, 11, 14))
+        before = self.chore(datetime.date(2026, 11, 9), 1)
+        self.chore(datetime.date(2026, 11, 10), 10)
+        self.chore(datetime.date(2026, 11, 14), 10)
+        after = self.chore(datetime.date(2026, 11, 15), 2)
+        body = self.chore_list()
+        self.assertEqual(body["penalty"], 3)
+        self.assertEqual(body["missed_chore_ids"], [before.id, after.id])
+
+    def test_after_freeze_ends_chores_missed_outside_it_cost_points_again(self):
+        late_before = self.chore(datetime.date(2026, 11, 8), 2)
+        self.freeze(datetime.date(2026, 11, 10), datetime.date(2026, 11, 14))
+        self.assertEqual(self.chore_list()["missed_chore_ids"], [late_before.id])
+
+    def test_other_users_freezes_and_chores_dont_count(self):
+        self.chore(datetime.date(2026, 11, 15), 3, owner=self.bob)
+        self.freeze(datetime.date(2026, 11, 14), datetime.date(2026, 11, 16), owner=self.bob)
+        mine = self.chore(datetime.date(2026, 11, 15), 2)
+        body = self.chore_list()
+        self.assertEqual(body["penalty"], 2)
+        self.assertEqual(body["missed_chore_ids"], [mine.id])
+
+    def test_ending_a_freeze_early_keeps_the_used_days_penalty_free(self):
+        self.freeze(datetime.date(2026, 11, 14), datetime.date(2026, 11, 30))
+        # Added during the freeze with a due date inside it, so it wasn't pushed back
+        added = self.chore(datetime.date(2026, 11, 16), 3)
+        self.client.post(reverse("freeze-end"), {"today": "2026-11-20"}, format="json")
+        # The freeze now covers Nov 14 to 19, so the chore due Nov 16 still costs nothing
+        self.assertEqual(Freeze.objects.get(owner=self.alice).end_date, datetime.date(2026, 11, 19))
+        self.assertNotIn(added.id, self.chore_list()["missed_chore_ids"])
+
+    def test_browser_date_is_used_within_a_day(self):
+        due_today_for_browser = self.chore(datetime.date(2026, 11, 20), 3)
+        # Server says Nov 20, a browser already on Nov 21 sees the chore as missed
+        body = self.chore_list(HTTP_X_LOCAL_DATE="2026-11-21")
+        self.assertEqual(body["missed_chore_ids"], [due_today_for_browser.id])
+        # A browser still on Nov 19 doesn't count chores due Nov 19 yet
+        self.chore(datetime.date(2026, 11, 19), 4)
+        self.assertEqual(self.chore_list(HTTP_X_LOCAL_DATE="2026-11-19")["penalty"], 0)
+
+    def test_browser_date_too_far_off_is_ignored(self):
+        self.chore(datetime.date(2026, 11, 15), 3)
+        # Pretending it's still last week doesn't dodge the penalty
+        self.assertEqual(self.chore_list(HTTP_X_LOCAL_DATE="2026-11-10")["penalty"], 3)
+        self.assertEqual(self.chore_list(HTTP_X_LOCAL_DATE="not-a-date")["penalty"], 3)
+
+    def test_penalties_reduce_points_available_for_rewards(self):
+        self.award(60)
+        self.chore(datetime.date(2026, 11, 15), 20)
+        response = self.client.get(reverse("rewards"))
+        self.assertEqual(response.json()["points_balance"], 40)
+        # The coffee card costs 50, and only 40 are left after the penalty
+        response = self.client.post(
+            reverse("rewards"), {"reward_id": "coffee", "request_id": str(uuid4())}, format="json"
+        )
+        self.assertEqual(response.status_code, 409)
+
+    def test_frozen_penalties_dont_block_rewards(self):
+        self.award(60)
+        self.chore(datetime.date(2026, 11, 15), 20)
+        self.freeze(datetime.date(2026, 11, 18), datetime.date(2026, 11, 24))
+        response = self.client.post(
+            reverse("rewards"), {"reward_id": "coffee", "request_id": str(uuid4())}, format="json"
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["points_balance"], 10)
