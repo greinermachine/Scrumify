@@ -5,9 +5,8 @@ from rest_framework.authtoken.models import Token
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from .models import Chore, ChorePointAward, Freeze, Reminder, RewardRedemption
-from .rewards import REWARDS, local_today, points_balance, points_summary
-from django.db.models import Sum
+from .models import Chore, Freeze, Reminder, RewardRedemption
+from .rewards import REWARDS, points_balance
 from .serializers import (
     ChoreSerializer,
     EndFreezeSerializer,
@@ -127,6 +126,7 @@ def rewards(request):
     }, status=response_status)
 
 
+
 @api_view(["GET", "POST"])
 def reminder_list(request):
     reminders = Reminder.objects.filter(
@@ -137,17 +137,18 @@ def reminder_list(request):
         serializer = ReminderSerializer(data=request.data)
 
         if serializer.is_valid():
-            chore_id = serializer.validated_data["chore"].id
-
-            try:
-                chore = Chore.objects.get(
-                    id=chore_id,
-                    owner=request.user
-                )
-            except Chore.DoesNotExist:
+            chore = serializer.validated_data.get("chore")
+            # Another user's chore is reported as missing so its ID is not revealed
+            if chore is None or chore.owner_id != request.user.id:
                 return Response(
                     {"error": "Chore not found"},
                     status=404
+                )
+
+            if chore.status == "done":
+                return Response(
+                    {"error": "Completed chores cannot have reminders."},
+                    status=400
                 )
 
             if Reminder.objects.filter(chore=chore).exists():
@@ -156,8 +157,15 @@ def reminder_list(request):
                     status=400
                 )
 
-            with transaction.atomic():
-                serializer.save(owner=request.user)
+            try:
+                with transaction.atomic():
+                    serializer.save(owner=request.user)
+            except IntegrityError:
+                # Another request added a reminder to this chore first
+                return Response(
+                    {"error": "This chore already has a reminder"},
+                    status=400
+                )
 
             return Response(serializer.data, status=201)
 
@@ -190,7 +198,14 @@ def reminder_detail(request, reminder_id):
     )
 
     if serializer.is_valid():
-        serializer.save(owner=request.user)
+        # A reminder stays on its chore, so it cannot be moved onto another user's chore
+        chore = serializer.validated_data.get("chore", reminder.chore)
+        if chore.id != reminder.chore_id:
+            return Response(
+                {"chore": "A reminder cannot be moved to another chore."},
+                status=400
+            )
+        serializer.save(owner=request.user, chore=reminder.chore)
         return Response(serializer.data)
 
     return Response(serializer.errors, status=400)

@@ -15,15 +15,17 @@ export default function ReminderPopup({
   chores,
   onClose,
 }: ReminderPopupProps) {
-  // Read the time once when the popup opens, calling Date.now() during render can give unstable results
-  const [now] = useState(() => Date.now());
+  // Read the clock once when the popup opens, since render must not call Date.now
+  const [openedAt] = useState(() => Date.now());
   const reminderChores = reminders
     .map((reminder) => ({
       reminder, chore: chores.find((chore) => chore.id === reminder.chore)}))
     .filter(
-      (item): item is {reminder: Reminder & { remind_at: string }; chore: Chore} =>
-        item.chore !== undefined && item.chore.status !== "done"
-        && item.reminder.remind_at !== null && new Date(item.reminder.remind_at).getTime() <= now
+      (item): item is {reminder: Reminder & {remind_at: string}; chore: Chore} =>
+        item.chore !== undefined &&
+        item.chore.status !== "done" &&
+        item.reminder.remind_at !== null &&
+        new Date(item.reminder.remind_at).getTime() <= openedAt
     );
 
   // Nothing is due, so don't cover the page with an empty popup

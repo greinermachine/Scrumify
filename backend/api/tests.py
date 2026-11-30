@@ -8,7 +8,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 from django.urls import reverse
 
-from .models import Chore, ChorePointAward, Freeze
+from .models import Chore, Freeze, Reminder
 
 
 class ChoreTests(TestCase):
@@ -525,6 +525,59 @@ class FreezeApiTests(APITestCase):
         self.assertEqual(self.client.post(self.end_url, {}, format="json").status_code, 401)
 
 
+class ReminderApiTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="rita", password="rita-password")
+        self.other = User.objects.create_user(username="oscar", password="oscar-password")
+        self.client.force_authenticate(self.user)
+        self.chore = Chore.objects.create(
+            description="Water plants", due_date=datetime.date(2026, 12, 1), owner=self.user
+        )
+        self.other_chore = Chore.objects.create(
+            description="Mow lawn", due_date=datetime.date(2026, 12, 1), owner=self.other
+        )
+        self.list_url = reverse("reminder-list")
+        self.remind_at = "2026-12-01T09:00:00Z"
+
+    def test_create_without_a_chore_is_rejected(self):
+        response = self.client.post(self.list_url, {"remind_at": self.remind_at}, format="json")
+        self.assertEqual(response.status_code, 404)
+
+    def test_cannot_remind_on_another_users_chore(self):
+        response = self.client.post(
+            self.list_url, {"chore": self.other_chore.pk, "remind_at": self.remind_at}, format="json"
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(Reminder.objects.exists())
+
+    def test_cannot_remind_on_a_completed_chore(self):
+        self.chore.status = "done"
+        self.chore.save()
+        response = self.client.post(
+            self.list_url, {"chore": self.chore.pk, "remind_at": self.remind_at}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Reminder.objects.exists())
+
+    def test_update_cannot_move_a_reminder_to_another_users_chore(self):
+        reminder = Reminder.objects.create(owner=self.user, chore=self.chore, remind_at=self.remind_at)
+        url = reverse("reminder-detail", args=[reminder.pk])
+        response = self.client.put(
+            url, {"chore": self.other_chore.pk, "remind_at": self.remind_at}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.chore, self.chore)
+
+    def test_update_changes_the_time_and_keeps_the_chore(self):
+        reminder = Reminder.objects.create(owner=self.user, chore=self.chore, remind_at=self.remind_at)
+        url = reverse("reminder-detail", args=[reminder.pk])
+        response = self.client.put(url, {"remind_at": "2026-12-01T10:30:00Z"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        reminder.refresh_from_db()
+        self.assertEqual(reminder.chore, self.chore)
+        self.assertEqual(reminder.remind_at.hour, 10)
+        
 class SignUpTests(APITestCase):
     def setUp(self):
         self.url = reverse("signup")
