@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { localDate } from "../chores/localDate";
 
 type Reward = { id: string; name: string; points: number };
 type Redemption = {
@@ -37,7 +38,8 @@ export default function RewardCatalog({ token, active, onUnauthorized, refresh, 
     async function loadRewards() {
       try {
         const response = await fetch("/api/rewards/", {
-          headers: { Authorization: `Token ${token}` },
+          // Penalties for missed chores depend on the browser's date
+          headers: { Authorization: `Token ${token}`, "X-Local-Date": localDate() },
           cache: "no-store",
           signal: controller.signal,
         });
@@ -79,7 +81,7 @@ export default function RewardCatalog({ token, active, onUnauthorized, refresh, 
       requestIds.current.set(reward.id, requestId);
       const response = await fetch("/api/rewards/", {
         method: "POST",
-        headers: { Authorization: `Token ${token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Token ${token}`, "Content-Type": "application/json", "X-Local-Date": localDate() },
         body: JSON.stringify({ reward_id: reward.id, request_id: requestId }),
         signal: controller.signal,
       });

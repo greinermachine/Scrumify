@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { localDate } from "./localDate";
 import type { Chore, ChoreForm } from "./types";
 
 export function useChores(token: string, onUnauthorized: () => void) {
@@ -9,6 +10,9 @@ export function useChores(token: string, onUnauthorized: () => void) {
   // The setter, setChores(newList), updates chores and tells React to redraw the page
   const [chores, setChores] = useState<Chore[]>([]); // Holds the list of chores, initially empty
   const [pointsBalance, setPointsBalance] = useState<number | null>(null);
+  // Points taken away for missed chores, and which chores they were
+  const [penalty, setPenalty] = useState(0);
+  const [missedChoreIds, setMissedChoreIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(true); // Controls whether the initial loading message is shown
   const [refreshVersion, setRefreshVersion] = useState(0); // Triggers another load when changed
   const [error, setError] = useState("");
@@ -38,16 +42,19 @@ export function useChores(token: string, onUnauthorized: () => void) {
         const response = await fetch("/api/chores/", {
           cache: "no-store",
           signal: requestController.signal,
-          headers: { Authorization: `Token ${token}` },
+          // DJANGO uses the browser's date to decide which chores were missed
+          headers: { Authorization: `Token ${token}`, "X-Local-Date": localDate() },
         });
         if (!active || requestController.signal.aborted) return;
         if (response.status === 401) { onUnauthorized(); return; }
         if (!response.ok) throw new Error();
-        const data: { chores: Chore[]; points_balance: number } = await response.json();
+        const data: { chores: Chore[]; points_balance: number; penalty: number; missed_chore_ids: number[] } = await response.json();
         // Ignore results if this effect has been cleaned up or the request was cancelled
         if (!active || requestController.signal.aborted) return;
         setChores(data.chores);
         setPointsBalance(data.points_balance);
+        setPenalty(data.penalty);
+        setMissedChoreIds(data.missed_chore_ids);
         setError("");
       } catch (error) {
         // Cancelling a request is expected when refreshing, so don't display it as an error
@@ -147,5 +154,5 @@ export function useChores(token: string, onUnauthorized: () => void) {
 
   function clearSaveError() { setSaveError(""); }
 
-  return { chores, pointsBalance, loading, error, refreshChores, addChore, saveChore, deleteChore, completeChore, completingId, saving, saveError, clearSaveError };
+  return { chores, pointsBalance, penalty, missedChoreIds, loading, error, refreshChores, addChore, saveChore, deleteChore, completeChore, completingId, saving, saveError, clearSaveError };
 }

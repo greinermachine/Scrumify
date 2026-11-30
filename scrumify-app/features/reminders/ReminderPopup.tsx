@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { Reminder } from "./types";
 import type { Chore } from "../chores/types";
 
@@ -14,13 +15,19 @@ export default function ReminderPopup({
   chores,
   onClose,
 }: ReminderPopupProps) {
+  // Read the time once when the popup opens, calling Date.now() during render can give unstable results
+  const [now] = useState(() => Date.now());
   const reminderChores = reminders
     .map((reminder) => ({
       reminder, chore: chores.find((chore) => chore.id === reminder.chore)}))
     .filter(
-      (item): item is {reminder: Reminder; chore: Chore} =>
-        item.chore !== undefined && item.chore.status !== "done" && new Date(item.reminder.remind_at).getTime() <= Date.now()
+      (item): item is {reminder: Reminder & { remind_at: string }; chore: Chore} =>
+        item.chore !== undefined && item.chore.status !== "done"
+        && item.reminder.remind_at !== null && new Date(item.reminder.remind_at).getTime() <= now
     );
+
+  // Nothing is due, so don't cover the page with an empty popup
+  if (reminderChores.length === 0) return null;
 
   return (
     <div className="reminder-popup-overlay">
@@ -52,7 +59,7 @@ export default function ReminderPopup({
 
         <div className="reminder-popup-content">
           {reminderChores.length === 0 ? (
-            <p>No upcoming reminders. You're all caught up!</p>
+            <p>No upcoming reminders. You&apos;re all caught up!</p>
           ) : (
             reminderChores.map(({reminder, chore}) => (
               <div key={chore.id} className="reminder-item">
