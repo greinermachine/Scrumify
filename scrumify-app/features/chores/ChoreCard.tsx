@@ -39,9 +39,9 @@ export default function ChoreCard({ chore, onEdit, onDelete, saving, today, froz
             type="button"
             disabled={saving}
             onClick={() => void onComplete(chore.id)}
-            aria-label={`Mark ${chore.description} complete`}
+            aria-label={`Mark ${chore.description} ${chore.status === "todo" ? "in progress" : "complete"}`}
           >
-            {completingId === chore.id ? "Saving" : "Mark complete"}
+            {completingId === chore.id ? "Saving" : chore.status === "todo" ? "Mark as In Progress" : "Mark as Complete"}
           </button>
         ) : <span />}
         <div className="chore-controls">

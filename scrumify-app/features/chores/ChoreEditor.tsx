@@ -17,7 +17,6 @@ export default function ChoreEditor({ chore, saving, onSave, onCancel }: ChoreEd
     description: chore?.description ?? "",
     due_date: chore?.due_date ?? "",
     due_time: chore?.due_time?.slice(0, 5) ?? "12:00",
-    status: chore?.status ?? "todo",
     points: chore?.points ?? 0,
     reminder: null,
   });
@@ -63,15 +62,6 @@ export default function ChoreEditor({ chore, saving, onSave, onCancel }: ChoreEd
           Due date
           <input type="date" required value={form.due_date}
             onChange={(event) => setForm({ ...form, due_date: event.target.value })} />
-        </label>
-        <label>
-          Status
-          <select value={form.status}
-            onChange={(event) => setForm({ ...form, status: event.target.value as Chore["status"] })}>
-            <option value="todo">To do</option>
-            <option value="in_progress">In progress</option>
-            <option value="done">Done</option>
-          </select>
         </label>
         <label>
           Points
