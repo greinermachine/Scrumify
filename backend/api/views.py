@@ -6,7 +6,7 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from .models import Chore, Freeze, Reminder, RewardRedemption
-from .rewards import REWARDS, points_balance
+from .rewards import REWARDS, points_balance, points_summary, local_today
 from .serializers import (
     ChoreSerializer,
     EndFreezeSerializer,
@@ -227,6 +227,8 @@ def chore_detail(request, chore_id):
     data = request.data.copy()
     has_reminder = "reminder" in data
     reminder_data = data.pop("reminder", None)
+    has_status = "status" in data
+    requested_status = data.pop("status", None)
 
     serializer = ChoreSerializer(
         chore,
@@ -237,7 +239,15 @@ def chore_detail(request, chore_id):
     if not serializer.is_valid():
         return Response(serializer.errors, status=400)
 
-    new_status = serializer.validated_data.get("status", chore.status)
+    new_status = chore.status
+
+    if has_status:
+        allowed_transitions = {"todo": "in_progress", "in_progress": "done",}
+
+        if allowed_transitions.get(chore.status) != requested_status:
+            return Response({"status": "Invalid status transition."}, status=400,)
+
+        new_status = requested_status
 
     reminder_serializer = None
 
@@ -269,6 +279,10 @@ def chore_detail(request, chore_id):
             chore.frozen_by.clear()
 
         chore = serializer.save()
+
+        if has_status:
+            chore.status = requested_status
+            chore.save(update_fields=["status"])
 
         if chore.status == "done":
             chore.reminder.delete() if hasattr(chore, "reminder") else None

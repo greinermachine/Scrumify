@@ -29,7 +29,7 @@ class ChoreSerializer(serializers.ModelSerializer):
     class Meta:
         model = Chore
         fields = ["id", "description", "due_date", "due_time", "status", "points", "reminder",]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "status"]
 
 
 class RedeemRewardSerializer(serializers.Serializer):

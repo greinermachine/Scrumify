@@ -161,7 +161,12 @@ function SignedInChores({ token, onSignOut }: { token: string; onSignOut: () => 
             {/* One column per status, each chore goes in the column that matches its status */}
             <div className="board" aria-label="Current chores">
               {COLUMNS.map((column) => {
-                const columnChores = chores.filter((chore) => chore.status === column.key);
+                const columnChores = chores.filter((chore) => chore.status === column.key).sort((a, b) => {
+                  const dateComparison = a.due_date.localeCompare(b.due_date);
+                  if (dateComparison !== 0) return dateComparison;
+
+                  return (a.due_time || "12:00").localeCompare(b.due_time || "12:00");
+                });
                 return (
                   <section key={column.key} className={"col " + column.key}>
                     <h2>

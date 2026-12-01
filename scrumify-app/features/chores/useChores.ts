@@ -123,7 +123,7 @@ export function useChores(token: string, onUnauthorized: () => void) {
     } catch {
       if (!requestController.signal.aborted) {
         setSaveError(method === "DELETE" ? "Could not delete the chore. Try again."
-          : method === "PATCH" ? "Could not mark this chore complete. Try again."
+          : method === "PATCH" ? "Could not update the chore status. Try again."
           : "Could not save the chore. Check the fields and try again.");
       }
       return false;
@@ -143,10 +143,14 @@ export function useChores(token: string, onUnauthorized: () => void) {
 
   async function completeChore(choreId: number) {
     if (savePending.current) return;
+    const chore = chores.find((item) => item.id === choreId);
+    if (!chore || chore.status === "done") return;
+
+    const nextStatus = chore.status === "todo" ? "in_progress" : "done";
+
     setCompletingId(choreId);
     try {
-      // PATCH sends only the new status, preserving the description, deadline, and points
-      await changeChore(choreId, { status: "done" }, "PATCH");
+      await changeChore(choreId, { status: nextStatus }, "PATCH");
     } finally {
       setCompletingId(null);
     }
